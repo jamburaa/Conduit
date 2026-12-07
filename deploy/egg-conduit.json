@@ -4,17 +4,17 @@
         "version": "PTDL_v2",
         "update_url": null
     },
-    "exported_at": "2026-12-07T21:05:00+06:00",
+    "exported_at": "2026-12-08T01:55:00+06:00",
     "name": "Conduit Proxy",
     "author": "jamburaa@github.com",
-    "description": "High-performance, memory-safe Minecraft reverse proxy written in Rust (Multi-Arch: x86_64 AMD64 & ARM64).",
+    "description": "High-performance, memory-safe Minecraft reverse proxy written in Rust (Pre-built Multi-Arch: x86_64 AMD64 & aarch64 ARM64).",
     "features": null,
     "docker_images": {
-        "Rust Multi-Arch (AMD64 & ARM64)": "ghcr.io/parkervcp/yolks:rust_latest",
-        "Pterodactyl Official Rust": "ghcr.io/pterodactyl/yolks:rust_latest"
+        "Ubuntu Multi-Arch (Recommended)": "ghcr.io/parkervcp/yolks:ubuntu",
+        "Debian Multi-Arch": "ghcr.io/parkervcp/yolks:debian"
     },
     "file_denylist": [],
-    "startup": "sh -c 'if [ ! -f ./conduit ]; then echo \"Binary missing, building Conduit from GitHub...\"; rm -rf /tmp/conduit-src && git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${GIT_REPO}\" /tmp/conduit-src && cd /tmp/conduit-src && cargo build --release && cp target/release/conduit /home/container/conduit && chmod +x /home/container/conduit && cd /home/container && rm -rf /tmp/conduit-src; fi; ./conduit'",
+    "startup": "sh -c 'set -e; ARCH=$(uname -m); if [ ! -f ./conduit ]; then echo \"[Conduit] Downloading pre-built binary for ${ARCH}...\"; CLEAN_REPO=$(printf \"%s\" \"${GIT_REPO}\" | sed \"s|\\\\.git$||; s|/$||\"); curl -fSL --retry 3 -o ./conduit \"${CLEAN_REPO}/releases/download/${RELEASE_TAG}/conduit-linux-${ARCH}\"; chmod +x ./conduit; echo \"[Conduit] Download complete!\"; fi; exec ./conduit'",
     "config": {
         "files": "{\r\n    \"config.toml\": {\r\n        \"parser\": \"file\",\r\n        \"find\": {\r\n            \"bind =\": \"bind = \\\"0.0.0.0:{{server.build.default.port}}\\\"\"\r\n        }\r\n    }\r\n}",
         "startup": "{\r\n    \"done\": \"Listening for connections on\"\r\n}",
@@ -23,40 +23,30 @@
     },
     "scripts": {
         "installation": {
-            "script": "#!/bin/sh\nset -e\n\necho \"Detected Architecture: $(uname -m)\"\n\nif command -v apt-get >/dev/null 2>&1; then\n    apt-get update && apt-get install -y git curl build-essential pkg-config libssl-dev ca-certificates\nelif command -v apk >/dev/null 2>&1; then\n    apk add --no-cache git curl build-base openssl-dev ca-certificates\nfi\n\nif ! command -v cargo >/dev/null 2>&1; then\n    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable\n    export PATH=\"$HOME/.cargo/bin:$PATH\"\nfi\n\ncd /mnt/server\nrm -rf /tmp/conduit-src\n\nif [ -n \"${GIT_TOKEN}\" ]; then\n    AUTH_URL=$(echo \"${GIT_REPO}\" | sed \"s|https://|https://${GIT_TOKEN}@|\")\n    git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${AUTH_URL}\" /tmp/conduit-src\nelse\n    git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${GIT_REPO}\" /tmp/conduit-src\nfi\n\ncd /tmp/conduit-src\ncargo build --release\n\ncp target/release/conduit /mnt/server/conduit\nchmod +x /mnt/server/conduit\n\nmkdir -p /mnt/server/data /mnt/server/plugins /mnt/server/logs\nrm -rf /tmp/conduit-src\n\necho \"Conduit compiled successfully for $(uname -m)!\"",
-            "container": "ghcr.io/parkervcp/yolks:rust_latest",
+            "script": "#!/bin/sh\nset -e\n\nARCH=$(uname -m)\necho \"[Conduit Install] Architecture: ${ARCH}\"\n\ncd /mnt/server\nmkdir -p data plugins logs\n\nCLEAN_REPO=$(printf \"%s\" \"${GIT_REPO}\" | sed \"s|\\.git$||; s|/$||\")\nDOWNLOAD_URL=\"${CLEAN_REPO}/releases/download/${RELEASE_TAG}/conduit-linux-${ARCH}\"\n\necho \"[Conduit Install] Downloading ${DOWNLOAD_URL}...\"\nrm -f /mnt/server/conduit\ncurl -fSL --retry 3 -o /mnt/server/conduit \"${DOWNLOAD_URL}\"\nchmod +x /mnt/server/conduit\n\necho \"[Conduit Install] Ready!\"",
+            "container": "ghcr.io/parkervcp/yolks:ubuntu",
             "entrypoint": "sh"
         }
     },
     "variables": [
         {
-            "name": "Git Repository URL",
-            "description": "GitHub repository URL for Conduit source code.",
+            "name": "GitHub Repository URL",
+            "description": "Public GitHub repository URL hosting Conduit releases.",
             "env_variable": "GIT_REPO",
-            "default_value": "https://github.com/jamburaa/Conduit.git",
+            "default_value": "https://github.com/jamburaa/Conduit",
             "user_viewable": true,
             "user_editable": true,
             "rules": "required|string",
             "field_type": "text"
         },
         {
-            "name": "Git Branch",
-            "description": "Branch or tag to compile during installation or reinstall.",
-            "env_variable": "GIT_BRANCH",
-            "default_value": "main",
+            "name": "Release Tag",
+            "description": "GitHub release tag to download (default: latest).",
+            "env_variable": "RELEASE_TAG",
+            "default_value": "latest",
             "user_viewable": true,
             "user_editable": true,
             "rules": "required|string",
-            "field_type": "text"
-        },
-        {
-            "name": "GitHub Personal Access Token (Optional)",
-            "description": "Required only if your GitHub repository is Private. Leave empty for Public repositories.",
-            "env_variable": "GIT_TOKEN",
-            "default_value": "",
-            "user_viewable": true,
-            "user_editable": true,
-            "rules": "nullable|string",
             "field_type": "text"
         }
     ]
