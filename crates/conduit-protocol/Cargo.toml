@@ -1,0 +1,25 @@
+[package]
+name = "conduit-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "Version-agnostic Minecraft wire protocol, encryption, compression, and authentication"
+license = "MIT"
+
+[dependencies]
+conduit-core = { path = "../conduit-core" }
+tokio = { version = "1.41", features = ["io-util", "net", "time"] }
+bytes = "1.8"
+aes = "0.8"
+rsa = { version = "0.9", features = ["sha1"] }
+rand = "0.8"
+sha1 = "0.10"
+num-bigint = "0.4"
+flate2 = "1.0"
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.11", features = ["v3", "v4", "serde"] }
+tracing = "0.1"

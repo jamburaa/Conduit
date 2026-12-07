@@ -1,0 +1,25 @@
+[package]
+name = "conduit-proxy"
+version = "0.1.0"
+edition = "2021"
+description = "Conduit high-performance Minecraft proxy server"
+license = "MIT"
+
+[[bin]]
+name = "conduit"
+path = "src/main.rs"
+
+[dependencies]
+conduit-core = { path = "../conduit-core" }
+conduit-protocol = { path = "../conduit-protocol" }
+conduit-crypto = { path = "../conduit-crypto" }
+conduit-shield = { path = "../conduit-shield" }
+conduit-wasm = { path = "../conduit-wasm" }
+tokio = { version = "1.41", features = ["full"] }
+socket2 = "0.5"
+dashmap = "6.1"
+uuid = { version = "1.11", features = ["v3", "v4"] }
+rand = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"

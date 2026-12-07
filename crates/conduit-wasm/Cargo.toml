@@ -1,0 +1,16 @@
+[package]
+name = "conduit-wasm"
+version = "0.1.0"
+edition = "2021"
+description = "Sandboxed WebAssembly plugin runtime and hot-reload manager for Conduit"
+license = "MIT"
+
+[dependencies]
+conduit-core = { path = "../conduit-core" }
+wasmtime = "27.0"
+notify = "7.0"
+tokio = { version = "1.41", features = ["fs", "rt", "sync", "time"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.11", features = ["serde"] }
+tracing = "0.1"
