@@ -82,19 +82,16 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Upload binaries to 'latest' release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          chmod +x dist/*
-          if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest dist/* --clobber
-            gh release edit latest \
-              --title "Conduit Latest (${GITHUB_SHA::7})" \
-              --notes "Automated multi-architecture Linux release builds (x86_64 / AMD64 & aarch64 / ARM64) from commit ${GITHUB_SHA}."
-          else
-            gh release create latest dist/* \
-              --target "${GITHUB_SHA}" \
-              --title "Conduit Latest (${GITHUB_SHA::7})" \
-              --notes "Automated multi-architecture Linux release builds (x86_64 / AMD64 & aarch64 / ARM64) from commit ${GITHUB_SHA}."
-          fi
+      - name: Prepare binaries
+        run: chmod +x dist/*
+
+      - name: Publish to 'latest' release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          target_commitish: ${{ github.sha }}
+          name: Conduit Latest
+          body: |
+            Automated multi-architecture Linux release builds (`x86_64` / AMD64 & `aarch64` / ARM64) from commit `${{ github.sha }}`.
+          files: dist/*
+          overwrite: true
