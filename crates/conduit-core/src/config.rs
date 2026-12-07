@@ -1,6 +1,7 @@
 use crate::error::{ConduitError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::env;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -177,8 +178,10 @@ impl Default for ConduitConfig {
 
 impl ConduitConfig {
     /// Loads configuration from `path`, or writes the clean default template if missing.
+    /// Automatically detects `SERVER_PORT` (e.g., on Pterodactyl Panel) if provided.
     pub fn load_or_create<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
+        let detected_port = detect_env_port();
 
         if !path.exists() {
             if let Some(parent) = path.parent() {
@@ -186,9 +189,16 @@ impl ConduitConfig {
                     fs::create_dir_all(parent)?;
                 }
             }
-            fs::write(path, DEFAULT_CONFIG_TEMPLATE)?;
+
+            let rendered = match detected_port {
+                Some(port) => DEFAULT_CONFIG_TEMPLATE
+                    .replacen("0.0.0.0:25565", &format!("0.0.0.0:{}", port), 1),
+                None => DEFAULT_CONFIG_TEMPLATE.to_string(),
+            };
+
+            fs::write(path, &rendered)?;
             info!("Generated default configuration file at '{}'", path.display());
-            let cfg: ConduitConfig = toml::from_str(DEFAULT_CONFIG_TEMPLATE)?;
+            let cfg: ConduitConfig = toml::from_str(&rendered)?;
             cfg.validate()?;
             return Ok(cfg);
         }
@@ -204,16 +214,24 @@ impl ConduitConfig {
             cfg.config_version = CURRENT_CONFIG_VERSION;
         }
 
+        if let Some(port) = detected_port {
+            if let Ok(mut addr) = cfg.proxy.bind.parse::<SocketAddr>() {
+                if addr.port() != port {
+                    addr.set_port(port);
+                    cfg.proxy.bind = addr.to_string();
+                }
+            }
+        }
+
         cfg.validate()?;
         Ok(cfg)
     }
 
     /// Validates logical consistency across all configuration sections.
     pub fn validate(&self) -> Result<()> {
-        self.proxy
-            .bind
-            .parse::<SocketAddr>()
-            .map_err(|e| ConduitError::Config(format!("Invalid proxy.bind address '{}': {}", self.proxy.bind, e)))?;
+        self.proxy.bind.parse::<SocketAddr>().map_err(|e| {
+            ConduitError::Config(format!("Invalid proxy.bind address '{}': {}", self.proxy.bind, e))
+        })?;
 
         if self.servers.is_empty() {
             return Err(ConduitError::Config(
@@ -257,15 +275,13 @@ impl ConduitConfig {
 
     /// Resolves a backend server address by name (case-insensitive).
     pub fn resolve_server(&self, name: &str) -> Option<&String> {
-        self.servers
-            .get(name)
-            .or_else(|| {
-                let lower = name.to_lowercase();
-                self.servers
-                    .iter()
-                    .find(|(k, _)| k.to_lowercase() == lower)
-                    .map(|(_, v)| v)
-            })
+        self.servers.get(name).or_else(|| {
+            let lower = name.to_lowercase();
+            self.servers
+                .iter()
+                .find(|(k, _)| k.to_lowercase() == lower)
+                .map(|(_, v)| v)
+        })
     }
 
     /// Translates standard '&' color codes into Minecraft's '§' section sign.
@@ -286,6 +302,14 @@ impl ConduitConfig {
         }
         out
     }
+}
+
+/// Reads `SERVER_PORT` from the process environment (injected by Pterodactyl and similar panels).
+fn detect_env_port() -> Option<u16> {
+    env::var("SERVER_PORT")
+        .ok()
+        .and_then(|val| val.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
