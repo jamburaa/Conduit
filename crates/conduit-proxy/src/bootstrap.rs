@@ -2,16 +2,19 @@ use conduit_core::{ConduitConfig, PlayerSession, Result};
 use conduit_crypto::{create_forwarding_engine, ForwardingEngine, ForwardingSecrets};
 use conduit_protocol::packets::load_favicon_data_uri;
 use conduit_protocol::{MojangAuthenticator, RsaKeyPair};
-use conduit_shield::ShieldEngine;
 use conduit_wasm::PluginManager;
 use dashmap::DashMap;
+use std::fmt as std_fmt;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
-use tracing::info;
+use tracing::{info, Event, Level, Subscriber};
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::fmt::format::{self, FormatEvent, FormatFields};
+use tracing_subscriber::fmt::FmtContext;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 use uuid::Uuid;
 
@@ -38,7 +41,6 @@ pub struct ProxyState {
     pub rsa_keypair: Arc<RsaKeyPair>,
     pub mojang: MojangAuthenticator,
     pub forwarding: Arc<dyn ForwardingEngine>,
-    pub shield: Arc<ShieldEngine>,
     pub plugins: Arc<PluginManager>,
     pub players: DashMap<Uuid, ConnectedPlayer>,
     pub shutdown_tx: watch::Sender<bool>,
@@ -67,7 +69,7 @@ impl ProxyState {
     }
 }
 
-/// Bootstraps directories, configuration, logging, cryptographic secrets, shield, and Wasm plugins.
+/// Bootstraps directories, configuration, logging, cryptographic secrets, and Wasm plugins.
 pub async fn initialize_proxy() -> Result<(Arc<ProxyState>, Option<WorkerGuard>)> {
     // 1. Ensure standard runtime directories exist
     for dir in ["data", "logs", "plugins"] {
@@ -80,7 +82,7 @@ pub async fn initialize_proxy() -> Result<(Arc<ProxyState>, Option<WorkerGuard>)
     // 2. Load or auto-generate config.toml
     let config = Arc::new(ConduitConfig::load_or_create("config.toml")?);
 
-    // 3. Initialize structured console + optional daily rolling file logging
+    // 3. Initialize clean console + optional daily rolling file logging
     let log_guard = init_logging(&config);
 
     info!(
@@ -108,10 +110,7 @@ pub async fn initialize_proxy() -> Result<(Arc<ProxyState>, Option<WorkerGuard>)
         info!("Loaded server list favicon from '{}'", config.proxy.favicon);
     }
 
-    // 7. Initialize built-in Anti-Bot, DDoS Shield & Void Micro-Limbo
-    let shield = Arc::new(ShieldEngine::new(Arc::new(config.shield.clone())));
-
-    // 8. Initialize sandboxed WebAssembly plugin manager and start hot-reload watcher
+    // 7. Initialize sandboxed WebAssembly plugin manager and start hot-reload watcher
     let plugins = Arc::new(PluginManager::new(config.plugins.clone()).await?);
     plugins.start_hot_reload_watcher()?;
 
@@ -124,13 +123,48 @@ pub async fn initialize_proxy() -> Result<(Arc<ProxyState>, Option<WorkerGuard>)
         rsa_keypair,
         mojang,
         forwarding,
-        shield,
         plugins,
         players: DashMap::new(),
         shutdown_tx,
     });
 
     Ok((state, log_guard))
+}
+
+/// Clean console log formatter: omits verbose timestamps and renders white brackets
+/// around colored log levels (`[INFO]`, `[WARN]`, `[ERROR]`).
+struct CleanConsoleFormatter;
+
+impl<S, N> FormatEvent<S, N> for CleanConsoleFormatter
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: format::Writer<'_>,
+        event: &Event<'_>,
+    ) -> std_fmt::Result {
+        let level = *event.metadata().level();
+        let level_color = match level {
+            Level::ERROR => "\x1b[91m", // Bright Red
+            Level::WARN => "\x1b[33m",  // Yellow
+            Level::INFO => "\x1b[32m",  // Green
+            Level::DEBUG => "\x1b[34m", // Blue
+            Level::TRACE => "\x1b[35m", // Magenta
+        };
+
+        write!(
+            writer,
+            "\x1b[97m[\x1b[0m{}{}\x1b[97m]\x1b[0m ",
+            level_color,
+            level.as_str()
+        )?;
+
+        ctx.field_format().format_fields(writer.by_ref(), event)?;
+        writeln!(writer)
+    }
 }
 
 fn init_logging(config: &ConduitConfig) -> Option<WorkerGuard> {
@@ -141,7 +175,7 @@ fn init_logging(config: &ConduitConfig) -> Option<WorkerGuard> {
         let file_appender = tracing_appender::rolling::daily("logs", "conduit.log");
         let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
-        let stdout_layer = fmt::layer().with_target(false);
+        let stdout_layer = fmt::layer().event_format(CleanConsoleFormatter);
         let file_layer = fmt::layer()
             .with_ansi(false)
             .with_target(true)
@@ -155,7 +189,7 @@ fn init_logging(config: &ConduitConfig) -> Option<WorkerGuard> {
 
         Some(guard)
     } else {
-        let stdout_layer = fmt::layer().with_target(false);
+        let stdout_layer = fmt::layer().event_format(CleanConsoleFormatter);
         let _ = tracing_subscriber::registry()
             .with(filter)
             .with(stdout_layer)

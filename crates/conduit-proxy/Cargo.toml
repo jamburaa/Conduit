@@ -13,7 +13,6 @@ path = "src/main.rs"
 conduit-core = { path = "../conduit-core" }
 conduit-protocol = { path = "../conduit-protocol" }
 conduit-crypto = { path = "../conduit-crypto" }
-conduit-shield = { path = "../conduit-shield" }
 conduit-wasm = { path = "../conduit-wasm" }
 tokio = { version = "1.41", features = ["full"] }
 socket2 = "0.5"

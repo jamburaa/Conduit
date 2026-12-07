@@ -4,7 +4,6 @@ members = [
     "crates/conduit-core",
     "crates/conduit-protocol",
     "crates/conduit-crypto",
-    "crates/conduit-shield",
     "crates/conduit-wasm",
     "crates/conduit-proxy",
 ]

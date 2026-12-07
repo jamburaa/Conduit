@@ -13,7 +13,7 @@ pub enum ProxyEvent {
         virtual_host: String,
     },
 
-    /// Triggered after handshake and shield checks, before backend routing.
+    /// Triggered after handshake, before backend routing.
     PreLogin {
         username: String,
         remote_addr: SocketAddr,
@@ -50,23 +50,6 @@ pub enum ProxyEvent {
     PlayerDisconnect {
         session: PlayerSession,
         reason: Option<String>,
-    },
-
-    /// Triggered when the shield enters "Under Attack" mode due to a traffic spike.
-    AttackDetected {
-        current_cps: u32,
-        threshold_cps: u32,
-    },
-
-    /// Triggered when traffic returns to normal and "Under Attack" mode ends.
-    AttackMitigated {
-        duration_seconds: u64,
-    },
-
-    /// Triggered when an IP address is blocked by the built-in shield.
-    BotBlocked {
-        remote_addr: SocketAddr,
-        reason: String,
     },
 }
 

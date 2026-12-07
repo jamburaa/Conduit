@@ -1,7 +1,6 @@
 use crate::bootstrap::ProxyState;
 use crate::session;
 use conduit_core::{ConduitError, Result};
-use conduit_shield::{BlacklistReason, InitialProbe, RateLimitDecision};
 use socket2::SockRef;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -72,7 +71,7 @@ async fn handle_accepted_socket(
     // Configure low-latency TCP options and socket buffer sizes
     configure_tcp_socket(&stream, &state);
 
-    // 1. Resolve true client address (supports HAProxy PROXY protocol v1/v2 if enabled)
+    // Resolve true client address (supports HAProxy PROXY protocol v1/v2 if enabled)
     let client_addr = if state.config.proxy.proxy_protocol {
         match parse_haproxy_header(&mut stream, peer_addr).await {
             Ok(addr) => addr,
@@ -88,72 +87,8 @@ async fn handle_accepted_socket(
         peer_addr
     };
 
-    let client_ip = client_addr.ip();
-
-    // 2. Immediately drop temporarily blacklisted IPs before allocating protocol buffers
-    if state.shield.is_enabled() && !state.shield.ratelimiter.is_whitelisted(client_ip) {
-        if let Some(reason) = state.shield.cache.is_blacklisted(client_ip) {
-            if state.config.logging.log_blocked_attacks {
-                debug!(
-                    "Dropped blacklisted IP {} ({})",
-                    client_ip, reason
-                );
-            }
-            return;
-        }
-    }
-
-    // 3. Enforce global CPS ceiling and per-IP concurrent connection limits
-    let permit = match state.shield.ratelimiter.try_acquire_connection(client_ip) {
-        Ok(permit) => permit,
-        Err(decision) => {
-            if state.config.logging.log_blocked_attacks {
-                debug!(
-                    "Rate-limited connection from {} ({:?})",
-                    client_ip, decision
-                );
-            }
-            if matches!(decision, RateLimitDecision::IpBurstExceeded) {
-                state
-                    .shield
-                    .cache
-                    .blacklist_ip(client_ip, BlacklistReason::RateLimitAbuse);
-            }
-            return;
-        }
-    };
-
-    // 4. Zero-allocation stack peek to filter HTTP/TLS scanners and malformed handshakes
-    let probe = match state.shield.guard.inspect_initial_stream(&stream).await {
-        Ok(probe) => probe,
-        Err(e) => {
-            if state.config.logging.log_blocked_attacks {
-                debug!(
-                    "Shield rejected raw TCP stream from {}: {}",
-                    client_ip, e
-                );
-            }
-            if matches!(e, ConduitError::Shield(_))
-                && !state.shield.ratelimiter.is_whitelisted(client_ip)
-            {
-                state
-                    .shield
-                    .cache
-                    .blacklist_ip(client_ip, BlacklistReason::MalformedPacket);
-            }
-            return;
-        }
-    };
-
-    // Drain legacy pre-1.7 0xFE server list pings cleanly without spawning a full session
-    if matches!(probe, InitialProbe::LegacyPing) {
-        let _ = state.shield.ratelimiter.check_ping(client_ip);
-        conduit_shield::RawTcpGuard::drain_legacy_ping(&mut stream).await;
-        return;
-    }
-
-    // 5. Hand off to the full protocol session state machine (holds `permit` until disconnect)
-    session::handle_connection(state, stream, client_addr, permit).await;
+    // Hand off directly to the protocol session state machine
+    session::handle_connection(state, stream, client_addr).await;
 }
 
 fn configure_tcp_socket(stream: &TcpStream, state: &ProxyState) {

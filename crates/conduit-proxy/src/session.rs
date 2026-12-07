@@ -13,9 +13,6 @@ use conduit_protocol::packets::status::{
     PingRequestPacket, PongResponsePacket, ServerStatus, StatusRequestPacket, StatusResponsePacket,
 };
 use conduit_protocol::MojangAuthenticator;
-use conduit_shield::{
-    ActiveConnectionPermit, AttackTransition, BlacklistReason, LimboOutcome, RateLimitDecision,
-};
 use rand::{rngs::OsRng, RngCore};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -24,18 +21,17 @@ use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Maximum time allowed for the initial Handshake + Status/Login negotiation phase.
 const HANDSHAKE_PHASE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Drives an accepted client TCP socket through Handshake, Status Ping, Authentication,
-/// Micro-Limbo verification, Backend Routing, and bidirectional Play proxying.
+/// Backend Routing, and bidirectional Play proxying.
 pub async fn handle_connection(
     state: Arc<ProxyState>,
     stream: TcpStream,
     client_addr: SocketAddr,
-    _permit: ActiveConnectionPermit,
 ) {
     let (read_half, write_half) = stream.into_split();
     let mut reader = PacketReader::new(read_half);
@@ -103,11 +99,6 @@ async fn handle_status_ping<R, W>(
     R: tokio::io::AsyncReadExt + Unpin,
     W: tokio::io::AsyncWriteExt + Unpin,
 {
-    if state.shield.ratelimiter.check_ping(client_addr.ip()) != RateLimitDecision::Allowed {
-        debug!("Dropped ping flood from {}", client_addr.ip());
-        return;
-    }
-
     // Dispatch ServerListPing event to Wasm plugins
     if let EventOutcome::Cancel { .. } = state
         .plugins
@@ -130,8 +121,9 @@ async fn handle_status_ping<R, W>(
     }
 
     let motd = ConduitConfig::translate_colors(&state.config.proxy.motd);
+    let version_label = format!("Conduit {}", env!("CARGO_PKG_VERSION"));
     let status = ServerStatus::new(
-        "Conduit",
+        version_label,
         protocol_version,
         state.config.proxy.max_players,
         state.online_count() as i32,
@@ -167,25 +159,6 @@ async fn handle_login_flow(
     protocol_version: i32,
 ) {
     let client_ip = client_addr.ip();
-
-    // Record login attempt in the adaptive attack detector
-    if let Some(AttackTransition::Started {
-        current_cps,
-        threshold_cps,
-    }) = state.shield.detector.record_login_attempt()
-    {
-        warn!(
-            "High login velocity detected ({} CPS >= {} threshold). Engaging Under Attack mode!",
-            current_cps, threshold_cps
-        );
-        let _ = state
-            .plugins
-            .dispatch_event(&ProxyEvent::AttackDetected {
-                current_cps,
-                threshold_cps,
-            })
-            .await;
-    }
 
     // 1. Read LoginStart (0x00)
     let login_start = match timeout(HANDSHAKE_PHASE_TIMEOUT, reader.read_packet()).await {
@@ -280,66 +253,7 @@ async fn handle_login_flow(
         writer.set_compression(threshold, state.config.compression.level);
     }
 
-    // 7. Run Void Micro-Limbo verification if required by shield policy
-    if state
-        .shield
-        .requires_limbo_verification(client_ip, &profile.name)
-    {
-        match state
-            .shield
-            .limbo
-            .verify_client(
-                &mut reader,
-                &mut writer,
-                &profile,
-                protocol_version,
-                &virtual_host,
-                server_port,
-            )
-            .await
-        {
-            LimboOutcome::Verified {
-                client_brand,
-                latency_ms,
-                auto_transferred,
-            } => {
-                state
-                    .shield
-                    .cache
-                    .mark_player_verified(client_ip, &profile.name);
-                info!(
-                    "Verified player '{}' ({}) in Micro-Limbo (brand={:?}, rtt={}ms, auto_transfer={})",
-                    profile.name, client_ip, client_brand, latency_ms, auto_transferred
-                );
-                // Client is either auto-reconnecting (1.20.5+) or reconnecting after verification
-                return;
-            }
-            LimboOutcome::Failed { reason, blacklist } => {
-                if state.config.logging.log_blocked_attacks {
-                    warn!(
-                        "Blocked unverified connection '{}' ({}): {}",
-                        profile.name, client_ip, reason
-                    );
-                }
-                if blacklist {
-                    state
-                        .shield
-                        .cache
-                        .blacklist_ip(client_ip, BlacklistReason::LimboVerificationFailed);
-                }
-                let _ = state
-                    .plugins
-                    .dispatch_event(&ProxyEvent::BotBlocked {
-                        remote_addr: client_addr,
-                        reason,
-                    })
-                    .await;
-                return;
-            }
-        }
-    }
-
-    // 8. Build PlayerSession and dispatch PostLogin event
+    // 7. Build PlayerSession and dispatch PostLogin event
     let mut session = PlayerSession::new(
         profile.clone(),
         client_addr,
@@ -364,7 +278,7 @@ async fn handle_login_flow(
         return;
     }
 
-    // 9. Determine target backend server and dispatch ServerConnect event
+    // 8. Determine target backend server and dispatch ServerConnect event
     let mut target_server =
         overridden_server.unwrap_or_else(|| resolve_initial_server(&state, &virtual_host));
 
@@ -394,7 +308,7 @@ async fn handle_login_flow(
         }
     }
 
-    // 10. Connect to backend server (with automatic fallback chain)
+    // 9. Connect to backend server (with automatic fallback chain)
     let backend = match connect_with_fallbacks(
         &state,
         &target_server,
@@ -417,7 +331,7 @@ async fn handle_login_flow(
     let connected_server_name = backend.server_name.clone();
     session.current_server = Some(connected_server_name.clone());
 
-    // 11. Complete Login phase with client by forwarding the backend's exact LoginSuccess (0x02) packet
+    // 10. Complete Login phase with client by forwarding the backend's exact LoginSuccess (0x02) packet
     if writer
         .write_packet(&backend.login_success_packet)
         .await
@@ -453,7 +367,7 @@ async fn handle_login_flow(
         })
         .await;
 
-    // 12. Relay packets bidirectionally until disconnect or shutdown
+    // 11. Relay packets bidirectionally until disconnect or shutdown
     let disconnect_reason = run_proxy_tunnel(
         Arc::clone(&state),
         session.clone(),
@@ -464,7 +378,7 @@ async fn handle_login_flow(
     )
     .await;
 
-    // 13. Cleanup player state and notify plugins
+    // 12. Cleanup player state and notify plugins
     state.players.remove(&profile.id);
 
     if state.config.logging.log_connections {

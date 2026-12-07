@@ -9,7 +9,7 @@ use tracing::{info, warn};
 pub const CURRENT_CONFIG_VERSION: u32 = 1;
 
 pub const DEFAULT_CONFIG_TEMPLATE: &str = r#"# Conduit Configuration
-# Documentation: https://github.com/your-username/conduit
+# Documentation: https://github.com/jamburaa/Conduit
 
 config_version = 1
 
@@ -105,58 +105,6 @@ threshold = 256
 level = 4
 
 
-[shield]
-# Built-in socket-level Anti-Bot and DDoS protection.
-enabled = true
-
-# When to verify players in the built-in Micro-Limbo:
-#   "adaptive" - Only triggers automatically during traffic spikes or bot attacks
-#   "always"   - Checks every unverified player before letting them join
-#   "off"      - Disables Micro-Limbo (keeps basic rate limiting active)
-limbo_mode = "adaptive"
-
-# Login attempts per second needed to trigger "Under Attack" mode.
-attack_threshold_cps = 25
-
-# How long (in seconds) to stay in "Under Attack" mode after traffic calms down.
-attack_cooldown = 30
-
-# Max simultaneous connections allowed from a single IP.
-max_connections_per_ip = 3
-
-# Max total new connections accepted per second across the entire proxy.
-global_max_cps = 200
-
-# Max server list pings allowed from one IP every 10 seconds.
-max_pings_per_ip = 10
-
-# How long (in minutes) a verified player stays trusted without re-checking.
-verified_cache_minutes = 1440
-
-# How long (in minutes) blocked bot IPs remain banned in memory.
-blacklist_minutes = 30
-
-# IPs that bypass all rate limits and verification checks.
-whitelist_ips = ["127.0.0.1"]
-
-[shield.limbo]
-# Check that the client responds properly to world gravity.
-verify_gravity = true
-
-# Check valid round-trip KeepAlive packet timing.
-verify_keep_alive = true
-
-# Ensure the client sends a valid brand payload (Vanilla, Fabric, Forge, etc.).
-verify_client_brand = true
-
-# Kick the client if verification takes longer than this (in milliseconds).
-timeout_ms = 3000
-
-# Messages shown to players during Micro-Limbo verification.
-checking_message = "&eVerifying your connection, please wait..."
-verified_message = "&aConnection verified."
-
-
 [plugins]
 # Load sandboxed WebAssembly (.wasm) plugins from the plugins folder.
 enabled = true
@@ -176,9 +124,7 @@ server_offline = "&cThe target server is currently offline. Please try again lat
 no_fallback = "&cNo available servers to connect you to right now."
 already_connected = "&eYou are already connected to this server."
 connecting = "&7Connecting to &f{server}&7..."
-rate_limited = "&cYou are connecting too fast. Please wait a few seconds."
-ip_limit_exceeded = "&cToo many active connections from your IP address."
-verification_failed = "&cConnection verification failed. Please reconnect."
+verification_failed = "&cConnection rejected by the proxy."
 invalid_protocol = "&cMalformed handshake packet received."
 mojang_auth_failed = "&cFailed to verify your session with Mojang. Please restart your game."
 
@@ -192,9 +138,6 @@ file_logging = true
 
 # Log player joins and disconnects.
 log_connections = true
-
-# Log blocked bot and flood attempts (automatically throttled during big attacks).
-log_blocked_attacks = true
 "#;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,7 +149,6 @@ pub struct ConduitConfig {
     pub routing: RoutingConfig,
     pub forwarding: ForwardingConfig,
     pub compression: CompressionConfig,
-    pub shield: ShieldConfig,
     pub plugins: PluginsConfig,
     pub messages: MessagesConfig,
     pub logging: LoggingConfig,
@@ -226,7 +168,6 @@ impl Default for ConduitConfig {
             routing: RoutingConfig::default(),
             forwarding: ForwardingConfig::default(),
             compression: CompressionConfig::default(),
-            shield: ShieldConfig::default(),
             plugins: PluginsConfig::default(),
             messages: MessagesConfig::default(),
             logging: LoggingConfig::default(),
@@ -517,78 +458,6 @@ impl Default for CompressionConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LimboMode {
-    Adaptive,
-    Always,
-    Off,
-}
-
-impl Default for LimboMode {
-    fn default() -> Self {
-        Self::Adaptive
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ShieldConfig {
-    pub enabled: bool,
-    pub limbo_mode: LimboMode,
-    pub attack_threshold_cps: u32,
-    pub attack_cooldown: u64,
-    pub max_connections_per_ip: u32,
-    pub global_max_cps: u32,
-    pub max_pings_per_ip: u32,
-    pub verified_cache_minutes: u64,
-    pub blacklist_minutes: u64,
-    pub whitelist_ips: Vec<String>,
-    pub limbo: LimboConfig,
-}
-
-impl Default for ShieldConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            limbo_mode: LimboMode::Adaptive,
-            attack_threshold_cps: 25,
-            attack_cooldown: 30,
-            max_connections_per_ip: 3,
-            global_max_cps: 200,
-            max_pings_per_ip: 10,
-            verified_cache_minutes: 1440,
-            blacklist_minutes: 30,
-            whitelist_ips: vec!["127.0.0.1".to_string()],
-            limbo: LimboConfig::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LimboConfig {
-    pub verify_gravity: bool,
-    pub verify_keep_alive: bool,
-    pub verify_client_brand: bool,
-    pub timeout_ms: u64,
-    pub checking_message: String,
-    pub verified_message: String,
-}
-
-impl Default for LimboConfig {
-    fn default() -> Self {
-        Self {
-            verify_gravity: true,
-            verify_keep_alive: true,
-            verify_client_brand: true,
-            timeout_ms: 3000,
-            checking_message: "&eVerifying your connection, please wait...".to_string(),
-            verified_message: "&aConnection verified.".to_string(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PluginsConfig {
@@ -617,8 +486,6 @@ pub struct MessagesConfig {
     pub no_fallback: String,
     pub already_connected: String,
     pub connecting: String,
-    pub rate_limited: String,
-    pub ip_limit_exceeded: String,
     pub verification_failed: String,
     pub invalid_protocol: String,
     pub mojang_auth_failed: String,
@@ -632,9 +499,7 @@ impl Default for MessagesConfig {
             no_fallback: "&cNo available servers to connect you to right now.".to_string(),
             already_connected: "&eYou are already connected to this server.".to_string(),
             connecting: "&7Connecting to &f{server}&7...".to_string(),
-            rate_limited: "&cYou are connecting too fast. Please wait a few seconds.".to_string(),
-            ip_limit_exceeded: "&cToo many active connections from your IP address.".to_string(),
-            verification_failed: "&cConnection verification failed. Please reconnect.".to_string(),
+            verification_failed: "&cConnection rejected by the proxy.".to_string(),
             invalid_protocol: "&cMalformed handshake packet received.".to_string(),
             mojang_auth_failed: "&cFailed to verify your session with Mojang. Please restart your game.".to_string(),
         }
@@ -647,7 +512,6 @@ pub struct LoggingConfig {
     pub level: String,
     pub file_logging: bool,
     pub log_connections: bool,
-    pub log_blocked_attacks: bool,
 }
 
 impl Default for LoggingConfig {
@@ -656,7 +520,6 @@ impl Default for LoggingConfig {
             level: "info".to_string(),
             file_logging: true,
             log_connections: true,
-            log_blocked_attacks: true,
         }
     }
 }
