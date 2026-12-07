@@ -1,0 +1,63 @@
+{
+    "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PTERODACTYL PANEL - PTERODACTYL.IO",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-07T21:05:00+06:00",
+    "name": "Conduit Proxy",
+    "author": "jamburaa@github.com",
+    "description": "High-performance, memory-safe Minecraft reverse proxy written in Rust (Multi-Arch: x86_64 AMD64 & ARM64).",
+    "features": null,
+    "docker_images": {
+        "Rust Multi-Arch (AMD64 & ARM64)": "ghcr.io/parkervcp/yolks:rust_latest",
+        "Pterodactyl Official Rust": "ghcr.io/pterodactyl/yolks:rust_latest"
+    },
+    "file_denylist": [],
+    "startup": "sh -c 'if [ ! -f ./conduit ]; then echo \"Binary missing, building Conduit from GitHub...\"; rm -rf /tmp/conduit-src && git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${GIT_REPO}\" /tmp/conduit-src && cd /tmp/conduit-src && cargo build --release && cp target/release/conduit /home/container/conduit && chmod +x /home/container/conduit && cd /home/container && rm -rf /tmp/conduit-src; fi; ./conduit'",
+    "config": {
+        "files": "{\r\n    \"config.toml\": {\r\n        \"parser\": \"file\",\r\n        \"find\": {\r\n            \"bind =\": \"bind = \\\"0.0.0.0:{{server.build.default.port}}\\\"\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \"Listening for connections on\"\r\n}",
+        "logs": "{}",
+        "stop": "stop"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/sh\nset -e\n\necho \"Detected Architecture: $(uname -m)\"\n\nif command -v apt-get >/dev/null 2>&1; then\n    apt-get update && apt-get install -y git curl build-essential pkg-config libssl-dev ca-certificates\nelif command -v apk >/dev/null 2>&1; then\n    apk add --no-cache git curl build-base openssl-dev ca-certificates\nfi\n\nif ! command -v cargo >/dev/null 2>&1; then\n    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable\n    export PATH=\"$HOME/.cargo/bin:$PATH\"\nfi\n\ncd /mnt/server\nrm -rf /tmp/conduit-src\n\nif [ -n \"${GIT_TOKEN}\" ]; then\n    AUTH_URL=$(echo \"${GIT_REPO}\" | sed \"s|https://|https://${GIT_TOKEN}@|\")\n    git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${AUTH_URL}\" /tmp/conduit-src\nelse\n    git clone --depth 1 --branch \"${GIT_BRANCH}\" \"${GIT_REPO}\" /tmp/conduit-src\nfi\n\ncd /tmp/conduit-src\ncargo build --release\n\ncp target/release/conduit /mnt/server/conduit\nchmod +x /mnt/server/conduit\n\nmkdir -p /mnt/server/data /mnt/server/plugins /mnt/server/logs\nrm -rf /tmp/conduit-src\n\necho \"Conduit compiled successfully for $(uname -m)!\"",
+            "container": "ghcr.io/parkervcp/yolks:rust_latest",
+            "entrypoint": "sh"
+        }
+    },
+    "variables": [
+        {
+            "name": "Git Repository URL",
+            "description": "GitHub repository URL for Conduit source code.",
+            "env_variable": "GIT_REPO",
+            "default_value": "https://github.com/jamburaa/Conduit.git",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Git Branch",
+            "description": "Branch or tag to compile during installation or reinstall.",
+            "env_variable": "GIT_BRANCH",
+            "default_value": "main",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "GitHub Personal Access Token (Optional)",
+            "description": "Required only if your GitHub repository is Private. Leave empty for Public repositories.",
+            "env_variable": "GIT_TOKEN",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string",
+            "field_type": "text"
+        }
+    ]
+}
