@@ -3,7 +3,82 @@ use crate::varint::{
     DEFAULT_MAX_STRING_BYTES,
 };
 use conduit_core::{ConduitConfig, ConduitError, GameProfile, ProfileProperty, Result};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::sync::{OnceLock, RwLock};
 use uuid::Uuid;
+
+const PROTOCOL_CACHE_PATH: &str = "data/protocol_wire_cache.json";
+
+static LEARNED_LOGIN_SUFFIXES: OnceLock<RwLock<HashMap<i32, Vec<u8>>>> = OnceLock::new();
+
+fn suffix_cache() -> &'static RwLock<HashMap<i32, Vec<u8>>> {
+    LEARNED_LOGIN_SUFFIXES.get_or_init(|| {
+        let initial = load_persisted_suffixes().unwrap_or_default();
+        RwLock::new(initial)
+    })
+}
+
+fn load_persisted_suffixes() -> Option<HashMap<i32, Vec<u8>>> {
+    let raw = fs::read_to_string(PROTOCOL_CACHE_PATH).ok()?;
+    let parsed: HashMap<String, Vec<u8>> = serde_json::from_str(&raw).ok()?;
+    let mut map = HashMap::with_capacity(parsed.len());
+    for (k, v) in parsed {
+        if let Ok(proto) = k.parse::<i32>() {
+            map.insert(proto, v);
+        }
+    }
+    Some(map)
+}
+
+fn persist_suffixes(map: &HashMap<i32, Vec<u8>>) {
+    if !Path::new("data").exists() {
+        return;
+    }
+    let serializable: HashMap<String, &Vec<u8>> =
+        map.iter().map(|(k, v)| (k.to_string(), v)).collect();
+    if let Ok(json) = serde_json::to_string_pretty(&serializable) {
+        let _ = fs::write(PROTOCOL_CACHE_PATH, json);
+    }
+}
+
+/// Records exact trailing wire bytes seen on `LoginSuccess` (`0x02`) from a backend server
+/// so synthetic `LoginSuccess` packets (such as Micro-Limbo) match any Minecraft version.
+pub fn record_login_success_suffix(protocol_version: i32, trailing_bytes: &[u8]) {
+    if trailing_bytes.len() > 64 {
+        return;
+    }
+    let cache = suffix_cache();
+    if let Ok(read_guard) = cache.read() {
+        if read_guard.get(&protocol_version).map(Vec::as_slice) == Some(trailing_bytes) {
+            return;
+        }
+    }
+    if let Ok(mut write_guard) = cache.write() {
+        write_guard.insert(protocol_version, trailing_bytes.to_vec());
+        persist_suffixes(&write_guard);
+    }
+}
+
+fn resolve_login_success_suffix(protocol_version: i32) -> Vec<u8> {
+    if let Ok(read_guard) = suffix_cache().read() {
+        if let Some(learned) = read_guard.get(&protocol_version) {
+            return learned.clone();
+        }
+    }
+
+    match protocol_version {
+        // 1.8 - 1.20.4: no trailing field after properties
+        ..=765 => Vec::new(),
+        // 1.20.5 - 1.21.1: `strictErrorHandling` boolean = true
+        766..=767 => vec![1],
+        // 1.21.2 - 1.21.11: `strictErrorHandling` removed
+        768..=774 => Vec::new(),
+        // 26.x+ and newer: trailing boolean flag expected by modern `login_finished` codec
+        _ => vec![1],
+    }
+}
 
 /// Client -> Server Login Start packet (`0x00` in Login state).
 #[derive(Debug, Clone)]
@@ -490,6 +565,9 @@ impl LoginSuccessPacket {
             }
         }
 
+        // Automatically learn any version-specific trailing wire bytes from backend servers
+        record_login_success_suffix(protocol_version, &raw[cursor..]);
+
         Ok(Self {
             profile: GameProfile {
                 id,
@@ -525,11 +603,7 @@ impl LoginSuccessPacket {
             }
         }
 
-        // `strictErrorHandling` boolean existed ONLY in 1.20.5 - 1.21.1 (protocols 766..=767)
-        // and was removed in 1.21.2+ (768+) and 26.x.
-        if (766..=767).contains(&protocol_version) {
-            buf.push(1);
-        }
+        buf.extend_from_slice(&resolve_login_success_suffix(protocol_version));
 
         Ok(buf)
     }
@@ -629,9 +703,13 @@ mod tests {
 
         // 1.20.5 - 1.21.1 (766..=767) includes trailing strictErrorHandling byte
         let raw_767 = success.encode(767).unwrap();
-        // 1.21.2+ / 26.x (768+) omits strictErrorHandling byte
+        // 1.21.2+ (768..=774) omits strictErrorHandling byte
         let raw_768 = success.encode(768).unwrap();
         assert_eq!(raw_767.len(), raw_768.len() + 1);
+
+        // 26.x+ (775+) includes trailing flag byte
+        let raw_775 = success.encode(775).unwrap();
+        assert_eq!(raw_775.len(), raw_768.len() + 1);
 
         let decoded_768 = LoginSuccessPacket::decode(&raw_768, 768).unwrap();
         assert_eq!(decoded_768.profile.name, "Notch");
